@@ -16,6 +16,7 @@
     --bg: #12141a; --card: #1c1f27; --line: #2a2e38; --text: #eef0f4; --dim: #8b92a1;
     --green: #3ccf7a; --blue: #2b6ef2; --gold: #f2b62b;
   }
+  [hidden] { display: none !important; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
@@ -66,15 +67,47 @@
   .star.on { color: var(--gold); border-color: var(--gold); }
   .note { font-size: 12px; color: var(--dim); margin-top: 8px; }
   .note.gone { color: var(--gold); }
+  .acts { display: flex; gap: 6px; flex: none; }
+  .bbtn { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+          color: var(--text); font: inherit; font-size: 13px; font-weight: 600; }
+  .bbtn.has { color: var(--green); border-color: var(--green); }
+  .sum { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sum div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .sum small { display: block; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+  .sum b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--green); } .neg { color: #f26b6b; }
+  .toolbar { display: flex; gap: 8px; }
+  .toolbar button { flex: 1; }
+  .status { font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--line); color: var(--text); }
+  .status.sold { background: var(--green); color: #12141a; }
+  .links button { flex: 1; padding: 9px 6px; border-radius: 10px; font: inherit; font-weight: 600; font-size: 13px;
+                  color: var(--text); border: 1px solid var(--line); background: none; }
+  .links button.primary { background: var(--green); border-color: var(--green); color: #12141a; }
+  #sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: none; align-items: flex-end; justify-content: center; }
+  #sheet.open { display: flex; }
+  #sheet form { background: var(--card); width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+                max-height: 90vh; overflow-y: auto; border-top: 1px solid var(--line); }
+  #sheet h2 { margin: 0 0 4px; font-size: 19px; }
+  #sheet .sub { color: var(--dim); font-size: 13px; margin-bottom: 12px; }
+  #sheet label { display: block; font-size: 12px; color: var(--dim); margin: 10px 0 4px; text-transform: uppercase; letter-spacing: .4px; }
+  #sheet input, #sheet select, #sheet textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+                border-radius: 10px; padding: 11px 12px; font: inherit; font-size: 16px; }
+  #sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #sheet .calc { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: 14px; }
+  #sheet .btns { display: flex; gap: 8px; margin-top: 16px; }
+  #sheet .btns button { flex: 1; padding: 12px; border-radius: 12px; font: inherit; font-weight: 700; border: 1px solid var(--line);
+                background: none; color: var(--text); }
+  #sheet .btns .save { background: var(--green); border-color: var(--green); color: #12141a; }
+  #sheet .btns .del { flex: none; color: #f26b6b; border-color: #f26b6b; }
   .empty { text-align: center; color: var(--dim); padding: 60px 20px; }
 </style>
 </head>
 <body>
 <header>
   <div class="top"><h1>TCG Deals</h1><span id="updated">Loading…</span></div>
-  <div class="tabs"><button id="tDeals" class="on">Deals</button><button id="tWatch">Watchlist</button></div>
+  <div class="tabs"><button id="tDeals" class="on">Deals</button><button id="tWatch">Watchlist</button><button id="tMine">My Cards</button></div>
   <div class="row" id="games"></div>
-  <div class="row">
+  <div class="row" id="dealTools">
     <select class="chip" id="sort">
       <option value="profit">Sort: Profit $</option>
       <option value="margin">Sort: Margin %</option>
@@ -83,8 +116,10 @@
     </select>
     <button class="chip" id="trust">Hide low comps</button>
   </div>
+  <div class="row" id="mineTools" hidden></div>
 </header>
 <main id="list"></main>
+<div id="sheet"><form id="sheetForm" autocomplete="off"></form></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -99,14 +134,164 @@ function toggle(k) {
   else { const d = deals.find(x => keyOf(x) === k); if (d) watch[k] = { ...d, savedAt: new Date().toISOString() }; }
   saveWatch(); updateTabs(); render();
 }
+let mine = [], mineFilter = "Holding";
+try { mine = JSON.parse(localStorage.getItem("myCards") || "[]"); } catch (e) {}
+const saveMine = () => { try { localStorage.setItem("myCards", JSON.stringify(mine)); } catch (e) {} };
+const num = v => { const n = parseFloat(String(v).replace(/[$,]/g, "")); return isNaN(n) ? 0 : n; };
+const fee = p => p > 0 ? Math.round((p * 0.1325 + 0.30) * 100) / 100 : 0;
+const cost = c => num(c.buyPrice) + num(c.buyShip);
+const realized = c => num(c.soldPrice) - num(c.fees) - num(c.shipOut) - cost(c);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const fmtDate = d => d ? new Date(d + "T12:00").toLocaleDateString([], { month: "short", day: "numeric", year: "2-digit" }) : "";
+const boughtCount = k => mine.filter(c => c.key === k).length;
+
 function updateTabs() {
-  const n = Object.keys(watch).length;
+  const n = Object.keys(watch).length, h = mine.filter(c => !c.soldDate).length;
   $("#tWatch").textContent = n ? `Watchlist (${n})` : "Watchlist";
+  $("#tMine").textContent = h ? `My Cards (${h})` : "My Cards";
   $("#tDeals").classList.toggle("on", view === "deals");
   $("#tWatch").classList.toggle("on", view === "watch");
+  $("#tMine").classList.toggle("on", view === "mine");
+  $("#dealTools").hidden = view === "mine";
+  $("#mineTools").hidden = view !== "mine";
+  $("#mineTools").innerHTML = ["Holding", "Sold", "All"].map(f =>
+    `<button class="chip ${f === mineFilter ? "on" : ""}" data-f="${f}">${f === "All" ? "Holding + Sold" : f}</button>`).join("");
+  $("#mineTools").querySelectorAll("button").forEach(b => b.onclick = () => { mineFilter = b.dataset.f; updateTabs(); render(); });
+}
+
+// ---------- the pop-up form
+function openSheet(mode, c) {
+  const isBuy = mode === "buy", isSell = mode === "sell", manual = mode === "add";
+  const f = $("#sheetForm");
+  const v = (x, d = "") => esc(x ?? d);
+  let html = "";
+  if (isSell) {
+    const price = c.soldPrice || c.estSell || "";
+    html = `<h2>Mark as sold</h2><div class="sub">${v(c.name)} · paid ${money(cost(c))}</div>
+      <div class="two"><div><label>Sold for</label><input name="soldPrice" inputmode="decimal" value="${v(price)}"></div>
+      <div><label>Date sold</label><input name="soldDate" type="date" value="${v(c.soldDate, today())}"></div></div>
+      <div class="two"><div><label>eBay fees</label><input name="fees" inputmode="decimal" value="${v(c.fees, fee(num(price)))}"></div>
+      <div><label>Shipping you paid</label><input name="shipOut" inputmode="decimal" value="${v(c.shipOut, num(price) < 20 ? 1.5 : 4.5)}"></div></div>
+      <div class="calc" id="calc"></div>`;
+  } else {
+    html = `<h2>${isBuy ? "I bought this" : manual ? "Add a card" : "Edit card"}</h2>
+      ${isBuy ? `<div class="sub">${v(c.name)} · ${v(c.set)}</div>` : `
+      <label>Card name</label><input name="name" value="${v(c.name)}" required>
+      <div class="two"><div><label>Game</label><select name="game">${["Pokemon", "Yu-Gi-Oh", "Magic", "Other"].map(g =>
+        `<option ${g === c.game ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+      <div><label>Set</label><input name="set" value="${v(c.set)}"></div></div>`}
+      <div class="two"><div><label>Price paid</label><input name="buyPrice" inputmode="decimal" value="${v(c.buyPrice)}" required></div>
+      <div><label>Shipping paid</label><input name="buyShip" inputmode="decimal" value="${v(c.buyShip, 0)}"></div></div>
+      <div class="two"><div><label>Date bought</label><input name="buyDate" type="date" value="${v(c.buyDate, today())}"></div>
+      <div><label>Expected sell</label><input name="estSell" inputmode="decimal" value="${v(c.estSell)}"></div></div>
+      ${mode === "edit" && c.soldDate ? `
+      <div class="two"><div><label>Sold for</label><input name="soldPrice" inputmode="decimal" value="${v(c.soldPrice)}"></div>
+      <div><label>Date sold</label><input name="soldDate" type="date" value="${v(c.soldDate)}"></div></div>
+      <div class="two"><div><label>eBay fees</label><input name="fees" inputmode="decimal" value="${v(c.fees)}"></div>
+      <div><label>Shipping you paid</label><input name="shipOut" inputmode="decimal" value="${v(c.shipOut)}"></div></div>` : ""}
+      <label>Notes</label><textarea name="notes" rows="2" placeholder="Condition, seller, tracking…">${v(c.notes)}</textarea>`;
+  }
+  html += `<div class="btns">${mode === "edit" ? '<button type="button" class="del">Delete</button>' : ""}
+    ${mode === "edit" && c.soldDate ? '<button type="button" class="unsell">Not sold</button>' : ""}
+    <button type="button" class="cancel">Cancel</button><button type="submit" class="save">Save</button></div>`;
+  f.innerHTML = html;
+
+  const calc = () => {
+    const el = $("#calc"); if (!el) return;
+    const p = realized({ ...c, ...Object.fromEntries(new FormData(f)) });
+    el.innerHTML = `Profit on this card: <b class="${p >= 0 ? "pos" : "neg"}">${money(p)}</b>`;
+  };
+  if (isSell) {
+    let feeTouched = !!c.fees;
+    f.fees.oninput = () => { feeTouched = true; calc(); };
+    f.soldPrice.oninput = () => { if (!feeTouched) f.fees.value = fee(num(f.soldPrice.value)); calc(); };
+    f.shipOut.oninput = calc; calc();
+  }
+  f.querySelector(".cancel").onclick = closeSheet;
+  const del = f.querySelector(".del");
+  if (del) del.onclick = () => { if (confirm("Delete this card from your list?")) { mine = mine.filter(x => x.id !== c.id); done(); } };
+  const uns = f.querySelector(".unsell");
+  if (uns) uns.onclick = () => { ["soldPrice", "soldDate", "fees", "shipOut"].forEach(k => delete c[k]); done(); };
+  f.onsubmit = e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(f));
+    for (const k of ["buyPrice", "buyShip", "estSell", "soldPrice", "fees", "shipOut"]) if (k in data) data[k] = data[k] === "" ? "" : num(data[k]);
+    if (isBuy || manual) mine.unshift({ ...c, ...data, id: Date.now().toString(36) });
+    else Object.assign(c, data);
+    done();
+  };
+  function done() { saveMine(); closeSheet(); updateTabs(); buildGames(); render(); }
+  $("#sheet").classList.add("open");
+}
+function closeSheet() { $("#sheet").classList.remove("open"); }
+$("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
+
+function startBuy(k) {
+  const d = deals.find(x => keyOf(x) === k) || watch[k];
+  if (!d) return;
+  openSheet("buy", { key: k, game: d.game, name: d.name, set: d.set, number: d.number, printing: d.printing,
+    url: d.url, ebay_url: d.ebay_url, ebay_sold_url: d.ebay_sold_url, buyPrice: d.tcg_low, buyShip: 1.5, estSell: d.ebay_price });
+}
+
+// ---------- My Cards view
+function renderMine() {
+  const sold = mine.filter(c => c.soldDate), holding = mine.filter(c => !c.soldDate);
+  const profit = sold.reduce((t, c) => t + realized(c), 0);
+  const tied = holding.reduce((t, c) => t + cost(c), 0);
+  const expected = holding.reduce((t, c) => t + (num(c.estSell) ? num(c.estSell) - fee(num(c.estSell)) - (num(c.estSell) < 20 ? 1.5 : 4.5) - cost(c) : 0), 0);
+  let rows = mine.filter(c => (game === "All" || c.game === game) &&
+    (mineFilter === "All" || (mineFilter === "Sold") === !!c.soldDate));
+  rows.sort((a, b) => (b.soldDate || b.buyDate || "").localeCompare(a.soldDate || a.buyDate || ""));
+
+  $("#list").innerHTML = `
+    <div class="sum">
+      <div><small>Profit so far</small><b class="${profit >= 0 ? "pos" : "neg"}">${money(profit)}</b></div>
+      <div><small>Cards sold</small><b>${sold.length}</b></div>
+      <div><small>Money in cards</small><b>${money(tied)}</b></div>
+      <div><small>Expected on holdings</small><b class="${expected >= 0 ? "pos" : "neg"}">${money(expected)}</b></div>
+    </div>
+    <div class="toolbar"><button class="chip" id="addCard">+ Add a card</button><button class="chip" id="exportCsv">Export CSV</button></div>
+    ${rows.length ? rows.map(c => {
+      const p = realized(c);
+      return `<article class="deal">
+        <div class="meta"><span class="tag ${esc(c.game)}">${esc(c.game)}</span>
+          <span class="status ${c.soldDate ? "sold" : ""}">${c.soldDate ? "SOLD " + fmtDate(c.soldDate) : "HOLDING"}</span>
+          bought ${fmtDate(c.buyDate)}</div>
+        <div class="name">${esc(c.name)}</div><div class="set">${esc(c.set || "")}</div>
+        <div class="nums">
+          <div><small>Paid</small><b>${money(cost(c))}</b></div>
+          ${c.soldDate
+            ? `<div><small>Sold</small><b>${money(c.soldPrice)}</b></div>
+               <div><small>Profit</small><b class="${p >= 0 ? "pos" : "neg"}">${money(p)}</b></div>`
+            : `<div><small>Expect ~</small><b>${c.estSell ? money(c.estSell) : "—"}</b></div>
+               <div><small>Days held</small><b>${Math.max(0, Math.round((Date.now() - new Date(c.buyDate + "T12:00")) / 864e5))}</b></div>`}
+        </div>
+        <div class="links">
+          ${c.soldDate ? "" : `<button class="primary" data-sell="${c.id}">Mark sold</button>`}
+          ${c.ebay_sold_url ? `<a href="${c.ebay_sold_url}" target="_blank" rel="noopener">eBay sold</a>` : ""}
+          <button data-edit="${c.id}">Edit</button>
+        </div>
+        ${c.notes ? `<div class="note">${esc(c.notes)}</div>` : ""}
+      </article>`; }).join("")
+    : `<div class="empty">${mine.length ? "Nothing here." : "No cards yet. Tap “Bought” on a deal, or “+ Add a card”."}</div>`}`;
+
+  $("#addCard").onclick = () => openSheet("add", { game: game === "All" ? "Pokemon" : game });
+  $("#exportCsv").onclick = exportCsv;
+  $("#list").querySelectorAll("[data-sell]").forEach(b => b.onclick = () => openSheet("sell", mine.find(c => c.id === b.dataset.sell)));
+  $("#list").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => openSheet("edit", mine.find(c => c.id === b.dataset.edit)));
+}
+
+function exportCsv() {
+  const cols = ["name", "game", "set", "buyDate", "buyPrice", "buyShip", "estSell", "soldDate", "soldPrice", "fees", "shipOut", "notes"];
+  const q = x => `"${String(x ?? "").replace(/"/g, '""')}"`;
+  const csv = [[...cols, "profit"].join(","), ...mine.map(c => [...cols.map(k => q(c[k])), c.soldDate ? realized(c).toFixed(2) : ""].join(","))].join("\n");
+  const file = new File([csv], "my-cards.csv", { type: "text/csv" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+  else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = "my-cards.csv"; a.click(); }
 }
 
 function render() {
+  if (view === "mine") return renderMine();
   const today = Object.fromEntries(deals.map(d => [keyOf(d), d]));
   let source = view === "watch"
     ? Object.entries(watch).map(([k, w]) => today[k] ? { ...today[k], _w: w, _live: true } : { ...w, _w: w, _live: false })
@@ -118,7 +303,8 @@ function render() {
     <article class="deal">
       <div class="meta"><span class="tag ${d.game}">${d.game}</span>${esc(d.printing || "")} · #${esc(d.number)} · ${d.comps} eBay comps</div>
       <div class="head"><div><div class="name">${esc(d.name)}</div><div class="set">${esc(d.set)}</div></div>
-        <button class="star ${watch[keyOf(d)] ? "on" : ""}" data-k="${esc(keyOf(d))}" aria-label="Watch">${watch[keyOf(d)] ? "★" : "☆"}</button></div>
+        <div class="acts"><button class="bbtn ${boughtCount(keyOf(d)) ? "has" : ""}" data-b="${esc(keyOf(d))}">${boughtCount(keyOf(d)) ? "Bought ✓" : "Bought"}</button>
+        <button class="star ${watch[keyOf(d)] ? "on" : ""}" data-k="${esc(keyOf(d))}" aria-label="Watch">${watch[keyOf(d)] ? "★" : "☆"}</button></div></div>
       <div class="nums">
         <div><small>Buy</small><b>${money(d.tcg_low)}</b></div>
         <div><small>Sell ~</small><b>${money(d.ebay_price)}</b></div>
@@ -135,12 +321,13 @@ function render() {
       ${d.comps < 5 ? '<div class="warn">Few eBay listings to compare. Check sold prices first.</div>' : ""}
     </article>`).join("") : `<div class="empty">${view === "watch" ? "Nothing saved yet. Tap ☆ on a deal to add it here." : "No deals here right now."}</div>`;
   $("#list").querySelectorAll(".star").forEach(b => b.onclick = () => toggle(b.dataset.k));
+  $("#list").querySelectorAll("[data-b]").forEach(b => b.onclick = () => startBuy(b.dataset.b));
 }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
 function buildGames() {
-  const names = ["All", ...new Set([...deals, ...Object.values(watch)].map(d => d.game))];
+  const names = ["All", ...new Set([...deals, ...Object.values(watch), ...mine].map(d => d.game))];
   $("#games").innerHTML = names.map(g => `<button class="chip ${g === game ? "on" : ""}" data-g="${g}">${g}</button>`).join("");
   $("#games").querySelectorAll("button").forEach(b => b.onclick = () => { game = b.dataset.g; buildGames(); render(); });
 }
@@ -148,6 +335,7 @@ function buildGames() {
 $("#sort").onchange = render;
 $("#tDeals").onclick = () => { view = "deals"; updateTabs(); render(); window.scrollTo(0, 0); };
 $("#tWatch").onclick = () => { view = "watch"; updateTabs(); render(); window.scrollTo(0, 0); };
+$("#tMine").onclick = () => { view = "mine"; updateTabs(); render(); window.scrollTo(0, 0); };
 updateTabs();
 $("#trust").onclick = e => { hideLow = !hideLow; e.target.classList.toggle("on", hideLow); render(); };
 
@@ -159,7 +347,7 @@ fetch("deals.json?t=" + Date.now())
     $("#updated").textContent = "Updated " + when.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     buildGames(); render();
   })
-  .catch(() => { buildGames(); render(); $("#updated").textContent = "Couldn't load deals"; $("#list").innerHTML = '<div class="empty">Couldn\'t load deals. Try again in a minute.</div>'; });
+  .catch(() => { buildGames(); render(); $("#updated").textContent = "Couldn't load deals"; if (view !== "mine") $("#list").innerHTML = '<div class="empty">Couldn\'t load deals. Try again in a minute.</div>'; });
 </script>
 </body>
 </html>
