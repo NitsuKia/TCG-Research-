@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TCG Deals">
+<meta name="theme-color" content="#12141a">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>TCG Deals</title>
+<style>
+  :root {
+    --bg: #12141a; --card: #1c1f27; --line: #2a2e38; --text: #eef0f4; --dim: #8b92a1;
+    --green: #3ccf7a; --blue: #2b6ef2; --gold: #f2b62b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  header {
+    position: sticky; top: 0; z-index: 5; background: rgba(18,20,26,.94);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    padding: 14px 16px 10px; border-bottom: 1px solid var(--line);
+  }
+  .top { display: flex; align-items: baseline; justify-content: space-between; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.5px; }
+  #updated { color: var(--dim); font-size: 12px; }
+  .row { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
+  .row::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text);
+    padding: 7px 14px; border-radius: 999px; font: inherit; font-size: 14px;
+  }
+  .chip.on { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  select.chip { appearance: none; -webkit-appearance: none; padding-right: 14px; }
+  main { padding: 12px 12px 40px; display: grid; gap: 10px; max-width: 720px; margin: 0 auto; }
+  .deal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .meta { display: flex; gap: 6px; align-items: center; color: var(--dim); font-size: 12px; }
+  .tag { font-weight: 700; font-size: 11px; padding: 2px 7px; border-radius: 6px; color: #12141a; }
+  .Magic { background: #c9a0f2; } .Yu-Gi-Oh { background: var(--gold); } .Pokemon { background: #f2d22b; }
+  .name { font-size: 17px; font-weight: 650; margin: 6px 0 2px; }
+  .set { color: var(--dim); font-size: 13px; }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+  .nums div { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+  .nums small { display: block; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+  .nums b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .profit b { color: var(--green); }
+  .links { display: flex; gap: 8px; }
+  .links a {
+    flex: 1; text-align: center; text-decoration: none; padding: 9px 6px; border-radius: 10px;
+    font-weight: 600; font-size: 13px; color: var(--text); border: 1px solid var(--line);
+  }
+  .links a.buy { background: var(--blue); border-color: var(--blue); }
+  .warn { color: var(--gold); font-size: 12px; margin-top: 8px; }
+  .empty { text-align: center; color: var(--dim); padding: 60px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>TCG Deals</h1><span id="updated">Loading…</span></div>
+  <div class="row" id="games"></div>
+  <div class="row">
+    <select class="chip" id="sort">
+      <option value="profit">Sort: Profit $</option>
+      <option value="margin">Sort: Margin %</option>
+      <option value="comps">Sort: Most comps</option>
+      <option value="tcg_low">Sort: Cheapest buy</option>
+    </select>
+    <button class="chip" id="trust">Hide low comps</button>
+  </div>
+</header>
+<main id="list"></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const money = n => "$" + Number(n).toFixed(2);
+let deals = [], game = "All", hideLow = false;
+
+function render() {
+  let rows = deals.filter(d => (game === "All" || d.game === game) && (!hideLow || d.comps >= 5));
+  const key = $("#sort").value;
+  rows.sort((a, b) => key === "tcg_low" ? a[key] - b[key] : b[key] - a[key]);
+  $("#list").innerHTML = rows.length ? rows.map(d => `
+    <article class="deal">
+      <div class="meta"><span class="tag ${d.game}">${d.game}</span>${esc(d.printing || "")} · #${esc(d.number)} · ${d.comps} eBay comps</div>
+      <div class="name">${esc(d.name)}</div>
+      <div class="set">${esc(d.set)}</div>
+      <div class="nums">
+        <div><small>Buy</small><b>${money(d.tcg_low)}</b></div>
+        <div><small>Sell ~</small><b>${money(d.ebay_price)}</b></div>
+        <div class="profit"><small>Profit</small><b>${money(d.profit)}</b> <small>${Math.round(d.margin * 100)}%</small></div>
+      </div>
+      <div class="links">
+        <a class="buy" href="${d.url}" target="_blank" rel="noopener">TCGplayer</a>
+        <a href="${d.ebay_sold_url}" target="_blank" rel="noopener">eBay sold</a>
+        <a href="${d.ebay_url}" target="_blank" rel="noopener">eBay listings</a>
+      </div>
+      ${d.comps < 5 ? '<div class="warn">Few eBay listings to compare. Check sold prices first.</div>' : ""}
+    </article>`).join("") : '<div class="empty">No deals here right now.</div>';
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function buildGames() {
+  const names = ["All", ...new Set(deals.map(d => d.game))];
+  $("#games").innerHTML = names.map(g => `<button class="chip ${g === game ? "on" : ""}" data-g="${g}">${g}</button>`).join("");
+  $("#games").querySelectorAll("button").forEach(b => b.onclick = () => { game = b.dataset.g; buildGames(); render(); });
+}
+
+$("#sort").onchange = render;
+$("#trust").onclick = e => { hideLow = !hideLow; e.target.classList.toggle("on", hideLow); render(); };
+
+fetch("deals.json?t=" + Date.now())
+  .then(r => r.json())
+  .then(data => {
+    deals = data.deals || [];
+    const when = new Date(data.updated);
+    $("#updated").textContent = "Updated " + when.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    buildGames(); render();
+  })
+  .catch(() => { $("#updated").textContent = "Couldn't load deals"; $("#list").innerHTML = '<div class="empty">Couldn\'t load deals. Try again in a minute.</div>'; });
+</script>
+</body>
+</html>
