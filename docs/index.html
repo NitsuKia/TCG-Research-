@@ -57,12 +57,22 @@
   }
   .links a.buy { background: var(--blue); border-color: var(--blue); }
   .warn { color: var(--gold); font-size: 12px; margin-top: 8px; }
+  .tabs { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; margin-top: 12px; }
+  .tabs button { flex: 1; border: 0; background: none; color: var(--dim); font: inherit; font-weight: 600; padding: 8px; border-radius: 9px; }
+  .tabs button.on { background: var(--text); color: var(--bg); }
+  .head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+  .star { flex: none; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+          color: var(--dim); font-size: 22px; line-height: 1; }
+  .star.on { color: var(--gold); border-color: var(--gold); }
+  .note { font-size: 12px; color: var(--dim); margin-top: 8px; }
+  .note.gone { color: var(--gold); }
   .empty { text-align: center; color: var(--dim); padding: 60px 20px; }
 </style>
 </head>
 <body>
 <header>
   <div class="top"><h1>TCG Deals</h1><span id="updated">Loading…</span></div>
+  <div class="tabs"><button id="tDeals" class="on">Deals</button><button id="tWatch">Watchlist</button></div>
   <div class="row" id="games"></div>
   <div class="row">
     <select class="chip" id="sort">
@@ -79,17 +89,36 @@
 <script>
 const $ = s => document.querySelector(s);
 const money = n => "$" + Number(n).toFixed(2);
-let deals = [], game = "All", hideLow = false;
+let deals = [], game = "All", hideLow = false, view = "deals";
+const keyOf = d => [d.game, d.set, d.name, d.number, d.printing].join("|");
+let watch = {};
+try { watch = JSON.parse(localStorage.getItem("watchlist") || "{}"); } catch (e) {}
+const saveWatch = () => { try { localStorage.setItem("watchlist", JSON.stringify(watch)); } catch (e) {} };
+function toggle(k) {
+  if (watch[k]) delete watch[k];
+  else { const d = deals.find(x => keyOf(x) === k); if (d) watch[k] = { ...d, savedAt: new Date().toISOString() }; }
+  saveWatch(); updateTabs(); render();
+}
+function updateTabs() {
+  const n = Object.keys(watch).length;
+  $("#tWatch").textContent = n ? `Watchlist (${n})` : "Watchlist";
+  $("#tDeals").classList.toggle("on", view === "deals");
+  $("#tWatch").classList.toggle("on", view === "watch");
+}
 
 function render() {
-  let rows = deals.filter(d => (game === "All" || d.game === game) && (!hideLow || d.comps >= 5));
+  const today = Object.fromEntries(deals.map(d => [keyOf(d), d]));
+  let source = view === "watch"
+    ? Object.entries(watch).map(([k, w]) => today[k] ? { ...today[k], _w: w, _live: true } : { ...w, _w: w, _live: false })
+    : deals;
+  let rows = source.filter(d => (game === "All" || d.game === game) && (!hideLow || d.comps >= 5));
   const key = $("#sort").value;
   rows.sort((a, b) => key === "tcg_low" ? a[key] - b[key] : b[key] - a[key]);
   $("#list").innerHTML = rows.length ? rows.map(d => `
     <article class="deal">
       <div class="meta"><span class="tag ${d.game}">${d.game}</span>${esc(d.printing || "")} · #${esc(d.number)} · ${d.comps} eBay comps</div>
-      <div class="name">${esc(d.name)}</div>
-      <div class="set">${esc(d.set)}</div>
+      <div class="head"><div><div class="name">${esc(d.name)}</div><div class="set">${esc(d.set)}</div></div>
+        <button class="star ${watch[keyOf(d)] ? "on" : ""}" data-k="${esc(keyOf(d))}" aria-label="Watch">${watch[keyOf(d)] ? "★" : "☆"}</button></div>
       <div class="nums">
         <div><small>Buy</small><b>${money(d.tcg_low)}</b></div>
         <div><small>Sell ~</small><b>${money(d.ebay_price)}</b></div>
@@ -100,19 +129,26 @@ function render() {
         <a href="${d.ebay_sold_url}" target="_blank" rel="noopener">eBay sold</a>
         <a href="${d.ebay_url}" target="_blank" rel="noopener">eBay listings</a>
       </div>
+      ${d._w ? (d._live
+          ? `<div class="note">Saved ${new Date(d._w.savedAt).toLocaleDateString([], {month:"short", day:"numeric"})} at buy ${money(d._w.tcg_low)}. Still a deal today.</div>`
+          : `<div class="note gone">Not in today's deals. Numbers shown are from when you saved it (${new Date(d._w.savedAt).toLocaleDateString([], {month:"short", day:"numeric"})}).</div>`) : ""}
       ${d.comps < 5 ? '<div class="warn">Few eBay listings to compare. Check sold prices first.</div>' : ""}
-    </article>`).join("") : '<div class="empty">No deals here right now.</div>';
+    </article>`).join("") : `<div class="empty">${view === "watch" ? "Nothing saved yet. Tap ☆ on a deal to add it here." : "No deals here right now."}</div>`;
+  $("#list").querySelectorAll(".star").forEach(b => b.onclick = () => toggle(b.dataset.k));
 }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
 function buildGames() {
-  const names = ["All", ...new Set(deals.map(d => d.game))];
+  const names = ["All", ...new Set([...deals, ...Object.values(watch)].map(d => d.game))];
   $("#games").innerHTML = names.map(g => `<button class="chip ${g === game ? "on" : ""}" data-g="${g}">${g}</button>`).join("");
   $("#games").querySelectorAll("button").forEach(b => b.onclick = () => { game = b.dataset.g; buildGames(); render(); });
 }
 
 $("#sort").onchange = render;
+$("#tDeals").onclick = () => { view = "deals"; updateTabs(); render(); window.scrollTo(0, 0); };
+$("#tWatch").onclick = () => { view = "watch"; updateTabs(); render(); window.scrollTo(0, 0); };
+updateTabs();
 $("#trust").onclick = e => { hideLow = !hideLow; e.target.classList.toggle("on", hideLow); render(); };
 
 fetch("deals.json?t=" + Date.now())
@@ -123,7 +159,7 @@ fetch("deals.json?t=" + Date.now())
     $("#updated").textContent = "Updated " + when.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     buildGames(); render();
   })
-  .catch(() => { $("#updated").textContent = "Couldn't load deals"; $("#list").innerHTML = '<div class="empty">Couldn\'t load deals. Try again in a minute.</div>'; });
+  .catch(() => { buildGames(); render(); $("#updated").textContent = "Couldn't load deals"; $("#list").innerHTML = '<div class="empty">Couldn\'t load deals. Try again in a minute.</div>'; });
 </script>
 </body>
 </html>
